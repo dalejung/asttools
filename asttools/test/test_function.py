@@ -1,4 +1,7 @@
 import ast
+import inspect
+import linecache
+import traceback
 
 from textwrap import dedent
 from itertools import zip_longest, starmap
@@ -63,6 +66,28 @@ def test_create_function_source():
     test = ast.parse(new_func.__asttools_source__)
     assert ast.dump(test) == ast.dump(correct)
     # should grab AST form the ast.walk global namespace
+
+
+def test_generated_function_linecache():
+    def template():
+        pass
+
+    broken = create_function("def f(): return 1 / 0", func=template)
+    other = create_function(ast.parse("def f(): return 2"), func=template)
+    linecache.checkcache()
+    assert inspect.getsource(other).strip() == other.__asttools_source__
+    with pytest.raises(ZeroDivisionError) as exc:
+        broken()
+    frame = traceback.extract_tb(exc.value.__traceback__)[-1]
+    assert frame.line == 'return 1 / 0'
+    assert frame.filename != inspect.getfile(template)
+    assert linecache.getline(frame.filename, frame.lineno).endswith('\n')
+
+
+def test_generated_function_explicit_filename():
+    filename = 'custom.py'
+    fn = create_function("def f(): return 1", filename=filename)
+    assert fn.__code__.co_filename == filename
 
 
 def test_wrap():

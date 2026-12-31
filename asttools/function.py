@@ -1,5 +1,7 @@
 import ast
+import hashlib
 import inspect
+import linecache
 import types
 from typing import List
 
@@ -33,19 +35,15 @@ def create_function(code, func=None,
     code : ast.AST, str
         code or source string that includes only a function definition
     func : Function
-        will be used as a template for filename and globals if they are not
-        passed in
+        supplies globals if they are not passed in
     globals : dict
         env function will be executed in
     filename : str
-        filename attached to code object and used for debug statements
+        filename attached to the code object. By default, a generated
+        filename points to the function source in linecache.
     """
     if func:
-        filename = inspect.getfile(func)
         globals = globals or func.__globals__
-
-    if filename is None:
-        filename = '<asttools.function.create_function>'
 
     if isinstance(code, str):
         code = ast.parse(code)
@@ -75,7 +73,16 @@ def create_function(code, func=None,
         grabber = klass_grabber
 
     module = ast.fix_missing_locations(module)
-    module_obj = compile(module, filename, 'exec')
+    source = ast_source(module)
+    if filename is None:
+        # Compile the displayed source so traceback lines match even after AST edits.
+        digest = hashlib.sha256(source.encode()).hexdigest()[:16]
+        filename = f'<asttools.{func_name}-{digest}>'
+        module_obj = compile(source, filename, 'exec')
+        lines = (source + '\n').splitlines(keepends=True)
+        linecache.cache[filename] = (len(source), None, lines, filename)
+    else:
+        module_obj = compile(module, filename, 'exec')
 
     ns = {}
     exec(module_obj, globals, ns)
@@ -88,7 +95,7 @@ def create_function(code, func=None,
             closure=func.__closure__
         )
 
-    new_func.__asttools_source__ = ast_source(module)
+    new_func.__asttools_source__ = source
 
     return new_func
 
